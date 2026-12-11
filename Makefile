@@ -10,7 +10,7 @@ CXXFLAGS ?= -O3 $(CPU_ARCH) -std=c++11 -Wall -Wextra
 all: seq omp mpi hybrid
 
 cuda: src/mpi_cuda.cu src/common.h
-	$(NVCC) -O3 -std=c++11 -arch=$(ARCH) -ccbin=$(HOST_COMP) -DOMPI_SKIP_MPICXX -o $@ src/mpi_cuda.cu
+	$(NVCC) -O3 -std=c++11 -arch=$(ARCH) -ccbin=$(HOST_COMP) -DOMPI_SKIP_MPICXX -o $@ src/mpi_cuda.cu -lstdc++ -lm
 
 seq: src/seq.cpp src/common.h
 	$(CXX) $(CXXFLAGS) -o $@ src/seq.cpp

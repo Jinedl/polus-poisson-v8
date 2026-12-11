@@ -39,15 +39,17 @@ python3 bench_cuda.py 800 1200 --cores 4 --threads 2 --steps 100 --repeats 1 --o
 
 ## Полюс
 
-На узлах с P100 штатный target — sm_60. Подключи Open MPI командой source /polusfs/setenv/setup.OpenMPI и убедись, что mpicc использует совместимый с nvcc GCC. Для первого запуска проверь скрипт очереди и затем поставь задачу:
+На узлах с P100 используется sm_60. Сборка и запуск MPI + CUDA выполняются с Open MPI. Подключи Open MPI командой source /polusfs/setenv/setup.OpenMPI. Утилита mpisubmit.pl в проверенном окружении подключает Spectrum MPI, поэтому задания CUDA отправляются напрямую через bsub с явной загрузкой Open MPI:
 
 ```bash
-make all cuda ARCH=sm_60 HOST_COMP=mpicc
-mpisubmit.pl -d -g -p 1 ./cuda -- 80 80 -o gpu80.bin
-mpisubmit.pl -g -p 1 --stdout gpu80.out --stderr gpu80.err ./cuda -- 80 80 -o gpu80.bin
+source /polusfs/setenv/setup.OpenMPI
+make -j4 all cuda ARCH=sm_60 HOST_COMP=mpicc
+mkdir -p logs
+bsub -q short -n 1 -W 00:15 -gpu 'num=1:mode=exclusive_process' -o 'logs/gpu1.%J.out' -e 'logs/gpu1.%J.err' bash -c 'unset OPAL_PREFIX; source /polusfs/setenv/setup.OpenMPI && OMP_NUM_THREADS=1 mpiexec -n 1 ./cuda 80 80 -o logs/gpu1.bin'
+bsub -q short -n 2 -R 'span[hosts=1]' -W 00:15 -gpu 'num=2:mode=exclusive_process' -o 'logs/gpu2.%J.out' -e 'logs/gpu2.%J.err' bash -c 'unset OPAL_PREFIX; source /polusfs/setenv/setup.OpenMPI && OMP_NUM_THREADS=1 mpiexec -n 2 ./cuda 80 80 -o logs/gpu2.bin'
 ```
 
-Прежде чем отправлять вариант с -p 2, проверь через -d, что сгенерированное задание выделяет две карты. Если выделена одна, запроси две GPU штатным способом своей очереди LSF. [Документация Полюса](https://hpc.cs.msu.ru/node/243).
+В успешном двухпроцессном запуске вывод содержит две строки GPU с device=0 и device=1 и строку RESULT с procs=2 и converged=1. [Документация Полюса](https://hpc.cs.msu.ru/node/244).
 
 ## Репозиторий для сдачи
 
