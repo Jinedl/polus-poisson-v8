@@ -27,7 +27,7 @@
 ## Полюс
 
 1. Скопировать папку на Полюс: `scp -i ~/.ssh/КЛЮЧ -r variant8 ЛОГИН@polus.hpc.cs.msu.ru:~/`
-2. Собрать: `make ARCH=-mcpu=native` (на Power вместо `-march=native`).
+2. Собрать: `make CPU_ARCH=-mcpu=native` (на Power с GCC). Если компилятор не принимает этот флаг, использовать `make`.
 3. Последовательная, OpenMP до 8 нитей, MPI: `bash scripts/polus_submit.sh` (через `mpisubmit.pl`, логи в `logs/`).
 4. OpenMP на 16 и 32 нитях: `bash scripts/polus_affinity.sh` (`bsub -R "affinity[core(N)]"` и
    `/polusfs/lsf/openmp/launchOpenMP.py`, по 8 нитей на ядро; логи в `logs_omp/`).
