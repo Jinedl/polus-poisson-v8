@@ -1,6 +1,7 @@
 #include <chrono>
 
 #include "common.h"
+#include <chrono>
 
 using namespace prob;
 
@@ -10,7 +11,16 @@ static double now() {
 }
 
 int main(int argc, char** argv) {
+    const auto wall = [] { return std::chrono::duration<double>(
+        std::chrono::steady_clock::now().time_since_epoch()).count(); };
+    const double started = wall();
+    double ap_time=0, wr_time=0, dir_time=0, halo_time=0, coll_time=0;
     Options opt = parse_args(argc, argv);
+    if (opt.M<3 || opt.N<3 || opt.delta<=0 || opt.steps<0) {
+        std::fprintf(stderr,"invalid grid or solver parameters\n");
+
+        return 2;
+    }
     Params P;
     P.init(opt.M, opt.N);
     const int M = P.M, N = P.N, ld = N + 1;
@@ -38,14 +48,17 @@ int main(int argc, char** argv) {
             zr += r[k] * p[k];
         }
 
-    const long maxit = (long)(M - 1) * (N - 1);
+    const long dimension = (long)(M - 1) * (N - 1);
+    const long maxit = opt.steps > 0 ? std::min(dimension, opt.steps) : dimension;
     long it = 0;
     double dnorm = 0.0, Jprev = 0.0;
     long Jviol = 0;
 
     t0 = now();
+    const double init_time=wall()-started;
     while (it < maxit) {
         ++it;
+        double phase=wall();
 
         double pAp = 0.0, pp = 0.0;
         for (int i = 1; i < M; ++i)
@@ -56,9 +69,11 @@ int main(int argc, char** argv) {
                 pAp += ap * p[k];
                 pp += p[k] * p[k];
             }
+        ap_time+=wall()-phase;
         double alpha = zr / pAp;
         dnorm = std::fabs(alpha) * std::sqrt(P.hh * pp);
 
+        phase=wall();
         double zrNew = 0.0;
         for (int i = 1; i < M; ++i)
             for (int j = 1; j < N; ++j) {
@@ -67,6 +82,7 @@ int main(int argc, char** argv) {
                 r[k] -= alpha * Ap[k];
                 zrNew += r[k] * r[k] * iD[k];
             }
+        wr_time+=wall()-phase;
         if (opt.checkJ) {
             double s = 0.0;
             for (int i = 1; i < M; ++i)
@@ -82,13 +98,16 @@ int main(int argc, char** argv) {
 
         double beta = zrNew / zr;
         zr = zrNew;
+        phase=wall();
         for (int i = 1; i < M; ++i)
             for (int j = 1; j < N; ++j) {
                 size_t k = (size_t)i * ld + j;
                 p[k] = r[k] * iD[k] + beta * p[k];
             }
+        dir_time+=wall()-phase;
     }
     double t_solve = now() - t0;
+    const double finishing=wall();
 
     double rr = 0.0, Bw = 0.0, rw = 0.0;
     for (int i = 1; i < M; ++i)
@@ -112,5 +131,15 @@ int main(int argc, char** argv) {
             }
         write_solution(opt.out.c_str(), P, W);
     }
-    return 0;
+    for (auto* vec:{&w,&r,&p,&Ap,&Dg,&iD,&B}) std::vector<double>().swap(*vec);
+    double fields[]={init_time,ap_time,wr_time,dir_time,halo_time,coll_time,wall()-finishing,t_solve,wall()-started};
+    const double* worst=fields;
+    const double finalize=0.;
+    {
+        const char* names[]={"init","ap","wr","p","halo","collective","finish","solve","total"};
+        std::printf("PROFILE start=0 gpu_reduce=0 d2h=0 h2d=0");
+        for (int k=0;k<9;++k) std::printf(" %s=%.9f",names[k],worst[k]);
+        std::printf(" finalize_rank0=%.9f\n",finalize);
+    }
+    return dnorm<opt.delta||opt.steps>0?0:7;
 }

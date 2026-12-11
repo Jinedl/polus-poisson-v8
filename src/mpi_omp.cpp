@@ -4,6 +4,7 @@
 #endif
 
 #include "common.h"
+#include <chrono>
 
 using namespace prob;
 
@@ -27,6 +28,10 @@ static void choose_dims(int P, int M, int N, int& px, int& py, double& score) {
 }
 
 int main(int argc, char** argv) {
+    const auto wall = [] { return std::chrono::duration<double>(
+        std::chrono::steady_clock::now().time_since_epoch()).count(); };
+    const double started = wall();
+    double ap_time=0, wr_time=0, dir_time=0, halo_time=0, coll_time=0;
     int provided = 0;
     MPI_Init_thread(&argc, &argv, MPI_THREAD_FUNNELED, &provided);
     int rank, nprocs;
@@ -42,6 +47,11 @@ int main(int argc, char** argv) {
     const int nthreads = 1;
     const char* code = "mpi";
 #endif
+    if (opt.M<3 || opt.N<3 || opt.delta<=0 || opt.steps<0) {
+        std::fprintf(stderr,"invalid grid or solver parameters\n");
+        MPI_Abort(MPI_COMM_WORLD,2);
+        return 2;
+    }
     Params P;
     P.init(opt.M, opt.N);
     const int M = P.M, N = P.N;
@@ -130,15 +140,20 @@ int main(int argc, char** argv) {
     double zr, zr_send = zr_loc;
     MPI_Allreduce(&zr_send, &zr, 1, MPI_DOUBLE, MPI_SUM, cart);
 
-    const long maxit = (long)(M - 1) * (N - 1);
+    const long dimension = (long)(M - 1) * (N - 1);
+    const long maxit = opt.steps > 0 ? std::min(dimension, opt.steps) : dimension;
     long it = 0;
     double dnorm = 0.0;
 
     MPI_Barrier(cart);
     t0 = MPI_Wtime();
+    const double init_time=wall()-started;
     while (it < maxit) {
         ++it;
+        double phase=wall();
         exchange(p);
+        halo_time+=wall()-phase;
+        phase=wall();
         double s_loc[2] = {0.0, 0.0};
         double pAp_l = 0.0, pp_l = 0.0;
 #pragma omp parallel for schedule(static) reduction(+ : pAp_l, pp_l)
@@ -152,10 +167,14 @@ int main(int argc, char** argv) {
             }
         s_loc[0] = pAp_l; s_loc[1] = pp_l;
         double s[2];
+        ap_time+=wall()-phase;
+        phase=wall();
         MPI_Allreduce(s_loc, s, 2, MPI_DOUBLE, MPI_SUM, cart);
+        coll_time+=wall()-phase;
         double alpha = zr / s[0];
         dnorm = std::fabs(alpha) * std::sqrt(P.hh * s[1]);
 
+        phase=wall();
         double zrn_l = 0.0;
 #pragma omp parallel for schedule(static) reduction(+ : zrn_l)
         for (int il = il0; il <= il1; ++il)
@@ -166,20 +185,26 @@ int main(int argc, char** argv) {
                 zrn_l += r[k] * r[k] * iD[k];
             }
         double zrNew, zrn_send = zrn_l;
+        wr_time+=wall()-phase;
+        phase=wall();
         MPI_Allreduce(&zrn_send, &zrNew, 1, MPI_DOUBLE, MPI_SUM, cart);
+        coll_time+=wall()-phase;
         if (dnorm < opt.delta) break;
 
         double beta = zrNew / zr;
         zr = zrNew;
+        phase=wall();
 #pragma omp parallel for schedule(static)
         for (int il = il0; il <= il1; ++il)
             for (int jl = jl0; jl <= jl1; ++jl) {
                 size_t k = L(il, jl);
                 p[k] = r[k] * iD[k] + beta * p[k];
             }
+        dir_time+=wall()-phase;
     }
     MPI_Barrier(cart);
     double t_solve = MPI_Wtime() - t0;
+    const double finishing=wall();
 
     double rr_l = 0.0, bw_l = 0.0, rw_l = 0.0;
     for (int il = il0; il <= il1; ++il)
@@ -230,7 +255,20 @@ int main(int argc, char** argv) {
         }
     }
 
+    for (auto* vec:{&w,&r,&p,&Ap,&Dg,&iD,&B}) std::vector<double>().swap(*vec);
+    double fields[]={init_time,ap_time,wr_time,dir_time,halo_time,coll_time,wall()-finishing,t_solve,wall()-started};
+    double worst[9];
+    MPI_Reduce(fields,worst,9,MPI_DOUBLE,MPI_MAX,0,cart);
     MPI_Type_free(&col_t);
+    MPI_Comm_free(&cart);
+    const double before_finalize=wall();
     MPI_Finalize();
-    return 0;
+    const double finalize=wall()-before_finalize;
+    if (rank==0) {
+        const char* names[]={"init","ap","wr","p","halo","collective","finish","solve","total"};
+        std::printf("PROFILE start=0 gpu_reduce=0 d2h=0 h2d=0");
+        for (int k=0;k<9;++k) std::printf(" %s=%.9f",names[k],worst[k]);
+        std::printf(" finalize_rank0=%.9f\n",finalize);
+    }
+    return dnorm<opt.delta||opt.steps>0?0:7;
 }

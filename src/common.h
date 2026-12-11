@@ -81,6 +81,7 @@ struct Options {
     std::string out;
     bool checkJ = false;
     int threads = 0;
+    long steps = 0;
 };
 
 inline Options parse_args(int argc, char** argv) {
@@ -91,6 +92,7 @@ inline Options parse_args(int argc, char** argv) {
         if (s == "-d" && a + 1 < argc) o.delta = std::atof(argv[++a]);
         else if (s == "-o" && a + 1 < argc) o.out = argv[++a];
         else if (s == "-t" && a + 1 < argc) o.threads = std::atoi(argv[++a]);
+        else if (s == "-k" && a + 1 < argc) o.steps = std::atol(argv[++a]);
         else if (s == "-j") o.checkJ = true;
         else if (pos == 0) { o.M = std::atoi(argv[a]); ++pos; }
         else if (pos == 1) { o.N = std::atoi(argv[a]); ++pos; }
